@@ -1,0 +1,143 @@
+{
+  "mcpServers": [
+    {
+      "name": "example-mcp-server",
+      "url": "http://localhost:3000",
+      "description": "Example MCP Server"
+    }
+  ],
+  "builtinTools": [
+    {
+      "name": "calculator",
+      "description": "Perform mathematical calculations. Supports basic arithmetic (+, -, *, /), parentheses, decimal numbers, and scientific notation (e.g., 1.5e3). Input is sanitized for security.",
+      "parameters": [
+        {
+          "name": "expression",
+          "type": "string",
+          "required": true,
+          "description": "Mathematical expression to evaluate (e.g., '2 + 3 * 4', 'sin(0.5)', '(1 + 2) * 3')"
+        }
+      ]
+    },
+    {
+      "name": "get_current_time",
+      "description": "Get current date and time in specified timezone. Supports common timezones (UTC, Asia/Shanghai, America/New_York, etc.).",
+      "parameters": [
+        {
+          "name": "timezone",
+          "type": "string",
+          "required": false,
+          "description": "Timezone name (e.g., 'UTC', 'Asia/Shanghai', 'America/New_York'). Default: 'Asia/Shanghai'"
+        }
+      ]
+    },
+    {
+      "name": "read_file",
+      "description": "Read content from a file. Supports both relative paths (relative to sandbox directory) and absolute paths. Maximum file size: 10MB.",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "description": "File path to read (relative to sandbox or absolute path)"
+        },
+        {
+          "name": "encoding",
+          "type": "string",
+          "required": false,
+          "description": "File encoding (default: 'utf-8'). Common values: 'utf-8', 'ascii', 'base64'"
+        }
+      ]
+    },
+    {
+      "name": "write_file",
+      "description": "Write content to a file. Creates file if it doesn't exist, overwrites if it does. Supports relative and absolute paths. Maximum file size: 10MB.",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "description": "File path to write (relative to sandbox or absolute path)"
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "required": true,
+          "description": "Content to write to the file"
+        },
+        {
+          "name": "encoding",
+          "type": "string",
+          "required": false,
+          "description": "File encoding (default: 'utf-8')"
+        }
+      ]
+    },
+    {
+      "name": "edit_file",
+      "description": "Edit a file using diff format. Applies unified diff to existing file. Useful for making targeted changes without rewriting entire file.",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "description": "File path to edit (relative to sandbox or absolute path)"
+        },
+        {
+          "name": "diff",
+          "type": "string",
+          "required": true,
+          "description": "Unified diff format string describing the changes to apply"
+        }
+      ]
+    },
+    {
+      "name": "list_files",
+      "description": "List files and directories in a specified path. Supports recursive listing with depth limit (max 10 levels). Returns file names, types, and sizes.",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": false,
+          "description": "Directory path to list (default: current directory). Relative to sandbox or absolute path."
+        },
+        {
+          "name": "recursive",
+          "type": "boolean",
+          "required": false,
+          "description": "Whether to list files recursively (default: false)"
+        }
+      ]
+    },
+    {
+      "name": "create_directory",
+      "description": "Create a new directory. Creates parent directories if they don't exist (like mkdir -p).",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "description": "Directory path to create (relative to sandbox or absolute path)"
+        }
+      ]
+    },
+    {
+      "name": "delete_file",
+      "description": "Delete a file or directory. For directories, recursively deletes all contents. Use with caution! Supports safety checks to prevent accidental deletion of critical files.",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "description": "File or directory path to delete (relative to sandbox or absolute path)"
+        },
+        {
+          "name": "recursive",
+          "type": "boolean",
+          "required": false,
+          "description": "Whether to recursively delete directories (default: false). Set to true to delete non-empty directories."
+        }
+      ]
+    }
+  ]
+}

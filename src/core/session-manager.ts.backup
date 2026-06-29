@@ -1,0 +1,364 @@
+import { Session, Message, SessionConfig } from '../types';
+import { Logger } from '../utils/logger';
+const fs = require('fs');
+const path = require('path');
+
+export class SessionManager {
+  private sessions: Map<string, Session> = new Map();
+  private config: SessionConfig;
+  private logger: Logger;
+  private cleanupInterval?: NodeJS.Timeout;
+  private sessionsDir: string;
+
+  constructor(config: SessionConfig, logger?: Logger, sessionsDir?: string) {
+    this.config = config;
+    this.logger = logger || new Logger();
+    this.sessionsDir = sessionsDir || path.join(process.cwd(), 'data', 'sessions');
+    
+    // Create sessions directory if it doesn't exist
+    if (!fs.existsSync(this.sessionsDir)) {
+      fs.mkdirSync(this.sessionsDir, { recursive: true });
+      this.logger.info(`Sessions directory created: ${this.sessionsDir}`);
+    }
+    
+    // Load existing sessions from disk
+    this.loadAllSessions();
+    
+    // Start TTL cleanup if configured
+    if (config.sessionTTL && config.sessionTTL > 0) {
+      this.startCleanup();
+    }
+  }
+
+  /**
+   * Create a new session
+   */
+  createSession(sessionId?: string): Session {
+    const id = sessionId || this.generateSessionId();
+
+    if (this.sessions.has(id)) {
+      throw new Error('Session already exists');
+    }
+
+    const session: Session = {
+      id,
+      messages: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+
+    this.sessions.set(id, session);
+    this.logger.info(`Session created: ${id}`);
+
+    // Save to file
+    this.saveToFile(id);
+
+    return session;
+  }
+
+  /**
+   * Get an existing session
+   */
+  getSession(sessionId: string): Session {
+    this.checkSessionExists(sessionId);
+    this.checkSessionTTL(sessionId);
+
+    const session = this.sessions.get(sessionId)!;
+    return { ...session, messages: [...session.messages] }; // Return copy
+  }
+
+  /**
+   * Add a message to a session
+   */
+  addMessage(sessionId: string, message: Message): void {
+    this.checkSessionExists(sessionId);
+    this.checkSessionTTL(sessionId);
+
+    const session = this.sessions.get(sessionId)!;
+    session.messages.push(message);
+    session.updatedAt = Date.now();
+
+    // Limit history length
+    if (session.messages.length > this.config.maxHistoryLength) {
+      const excess = session.messages.length - this.config.maxHistoryLength;
+      session.messages = session.messages.slice(excess);
+      this.logger.debug(`Trimmed ${excess} messages from session ${sessionId}`);
+    }
+
+    this.logger.debug(`Message added to session ${sessionId}`, {
+      role: message.role,
+      messageCount: session.messages.length
+    });
+
+    // Save to file
+    this.saveToFile(sessionId);
+  }
+
+  /**
+   * Clear session messages
+   */
+  clearSession(sessionId: string): void {
+    this.checkSessionExists(sessionId);
+    this.checkSessionTTL(sessionId);
+
+    const session = this.sessions.get(sessionId)!;
+    session.messages = [];
+    session.updatedAt = Date.now();
+
+    this.logger.info(`Session cleared: ${sessionId}`);
+
+    // Save to file
+    this.saveToFile(sessionId);
+  }
+
+  /**
+   * Delete a session
+   */
+  deleteSession(sessionId: string): void {
+    this.checkSessionExists(sessionId);
+
+    this.sessions.delete(sessionId);
+    
+    // Delete file
+    const filePath = path.join(this.sessionsDir, `${sessionId}.json`);
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+      this.logger.info(`Session file deleted: ${filePath}`);
+    }
+    
+    this.logger.info(`Session deleted: ${sessionId}`);
+  }
+
+  /**
+   * Clear all sessions
+   */
+  clearAllSessions(): void {
+    const count = this.sessions.size;
+    this.sessions.clear();
+    this.logger.info(`All sessions cleared (${count} sessions)`);
+  }
+
+  /**
+   * Get session message history
+   */
+  getSessionHistory(sessionId: string): Message[] {
+    this.checkSessionExists(sessionId);
+    this.checkSessionTTL(sessionId);
+
+    const session = this.sessions.get(sessionId)!;
+    return [...session.messages]; // Return copy
+  }
+
+  /**
+   * Get all session IDs
+   */
+  getAllSessionIds(): string[] {
+    return Array.from(this.sessions.keys());
+  }
+
+  /**
+   * Get session count
+   */
+  getSessionCount(): number {
+    return this.sessions.size;
+  }
+
+  /**
+   * Check if session exists
+   */
+  private checkSessionExists(sessionId: string): void {
+    if (!this.sessions.has(sessionId)) {
+      throw new Error('Session not found');
+    }
+  }
+
+  /**
+   * Check session TTL and expire if needed
+   */
+  private checkSessionTTL(sessionId: string): void {
+    if (!this.config.sessionTTL || this.config.sessionTTL <= 0) {
+      return;
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return;
+    }
+
+    const now = Date.now();
+    const age = (now - session.updatedAt) / 1000; // seconds
+
+    if (age > this.config.sessionTTL) {
+      // Delete file
+      const filePath = path.join(this.sessionsDir, `${sessionId}.json`);
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        this.logger.info(`Expired session file deleted: ${filePath}`);
+      }
+      
+      this.sessions.delete(sessionId);
+      this.logger.info(`Session expired: ${sessionId} (age: ${age}s)`);
+      throw new Error('Session expired');
+    }
+  }
+
+  /**
+   * Generate a unique session ID
+   */
+  private generateSessionId(): string {
+    return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Start TTL cleanup interval
+   */
+  private startCleanup(): void {
+    // Run cleanup every minute
+    this.cleanupInterval = setInterval(() => {
+      this.cleanupExpiredSessions();
+    }, 60000);
+
+    this.logger.info('Session TTL cleanup started');
+  }
+
+  /**
+   * Clean up expired sessions
+   */
+  private cleanupExpiredSessions(): void {
+    if (!this.config.sessionTTL || this.config.sessionTTL <= 0) {
+      return;
+    }
+
+    const now = Date.now();
+    let expiredCount = 0;
+
+    for (const [sessionId, session] of this.sessions.entries()) {
+      const age = (now - session.updatedAt) / 1000; // seconds
+
+      if (age > this.config.sessionTTL) {
+        // Delete file
+        const filePath = path.join(this.sessionsDir, `${sessionId}.json`);
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+          this.logger.info(`Expired session file deleted: ${filePath}`);
+        }
+        
+        this.sessions.delete(sessionId);
+        expiredCount++;
+      }
+    }
+
+    if (expiredCount > 0) {
+      this.logger.info(`Cleaned up ${expiredCount} expired sessions`);
+    }
+  }
+
+  /**
+   * Stop cleanup interval
+   */
+  stopCleanup(): void {
+    if (this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+      this.cleanupInterval = undefined;
+      this.logger.info('Session TTL cleanup stopped');
+    }
+  }
+
+  /**
+   * Destroy - cleanup resources
+   */
+  destroy(): void {
+    this.stopCleanup();
+    this.clearAllSessions();
+    this.logger.info('SessionManager destroyed');
+  }
+
+  /**
+   * Save session to file
+   */
+  private saveToFile(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      this.logger.error(`Session not found: ${sessionId}`);
+      return;
+    }
+
+    const filePath = path.join(this.sessionsDir, `${sessionId}.json`);
+    const data = {
+      id: session.id,
+      messages: session.messages,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt
+    };
+
+    try {
+      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+      this.logger.debug(`Session saved to file: ${filePath}`);
+    } catch (error) {
+      this.logger.error(`Failed to save session to file: ${filePath}`, error);
+    }
+  }
+
+  /**
+   * Load session from file
+   */
+  private loadFromFile(sessionId: string): Session | null {
+    const filePath = path.join(this.sessionsDir, `${sessionId}.json`);
+    
+    if (!fs.existsSync(filePath)) {
+      this.logger.debug(`Session file not found: ${filePath}`);
+      return null;
+    }
+
+    try {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const data = JSON.parse(content);
+      
+      const session: Session = {
+        id: data.id,
+        messages: data.messages || [],
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt
+      };
+      
+      this.logger.debug(`Session loaded from file: ${filePath}`);
+      return session;
+    } catch (error) {
+      this.logger.error(`Failed to load session from file: ${filePath}`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Load all sessions from disk
+   */
+  private loadAllSessions(): void {
+    try {
+      if (!fs.existsSync(this.sessionsDir)) {
+        this.logger.info(`Sessions directory does not exist: ${this.sessionsDir}`);
+        return;
+      }
+
+      const files = fs.readdirSync(this.sessionsDir);
+      let loadedCount = 0;
+
+      for (const file of files) {
+        if (!file.endsWith('.json')) {
+          continue;
+        }
+
+        const sessionId = file.replace('.json', '');
+        const session = this.loadFromFile(sessionId);
+        
+        if (session) {
+          this.sessions.set(sessionId, session);
+          loadedCount++;
+        }
+      }
+
+      this.logger.info(`Loaded ${loadedCount} sessions from disk`);
+    } catch (error) {
+      this.logger.error('Failed to load sessions from disk', error);
+    }
+  }
+}
